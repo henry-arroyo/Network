@@ -40,6 +40,8 @@ public class NetherNetConstants {
     public static final int ID_DISCOVERY_REQUEST = 0x00;
     public static final int ID_DISCOVERY_RESPONSE = 0x01;
     public static final int ID_DISCOVERY_MESSAGE = 0x02;
+    // Experimental: observed in Bedrock 26.70 LAN signaling.
+    public static final int ID_DISCOVERY_WRAPPED_MESSAGE = 0x03;
 
     // WebRTC Negotiation Message Types
     public static final String RTC_NEGOTIATION_CONNECT_REQUEST = "CONNECTREQUEST";

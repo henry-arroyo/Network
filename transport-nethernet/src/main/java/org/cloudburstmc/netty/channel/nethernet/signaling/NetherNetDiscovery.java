@@ -235,6 +235,9 @@ public class NetherNetDiscovery extends SimpleChannelInboundHandler<DatagramPack
                     log.trace("Message Data: {}", decrypted.toString(StandardCharsets.UTF_8));
                     handleMessage(decrypted, senderId, packet.sender());
                 }
+                case NetherNetConstants.ID_DISCOVERY_WRAPPED_MESSAGE -> {
+                    handleWrappedMessage(decrypted, senderId, packet.sender());
+                }
                 case NetherNetConstants.ID_DISCOVERY_RESPONSE -> {
                     log.trace("Handled discovery response from {}", packet.sender());
                     if (discoveryCallback != null) {
@@ -268,6 +271,54 @@ public class NetherNetDiscovery extends SimpleChannelInboundHandler<DatagramPack
             buf.writeBytes(ServerData.encode(pong, version));
             sendPacket(buf, sender);
         }
+    }
+
+    /**
+     * Experimental decoder for the wrapped LAN signaling format
+     * observed in Bedrock 26.70.
+     *
+     * Outer metadata semantics and acknowledgment behavior
+     * have not yet been established.
+     */
+    private void handleWrappedMessage(ByteBuf data, long senderId,
+                                      InetSocketAddress sender) {
+        // The common 18-byte header has already been consumed.
+        // Observed wrapper: 24 metadata bytes, 2 length bytes,
+        // followed by an embedded discovery message.
+        if (data.readableBytes() < 56) {
+            log.debug("Wrapped discovery packet too short from {}", sender);
+            return;
+        }
+
+        data.skipBytes(24);
+
+        int declaredLength = data.readUnsignedShortLE();
+
+        if (declaredLength != data.readableBytes() + 2) {
+            log.debug("Invalid wrapped discovery length from {}", sender);
+            return;
+        }
+
+        int embeddedId = data.readUnsignedShortLE();
+        long embeddedSenderId = data.readLongLE();
+        data.skipBytes(8);
+
+        if (embeddedId != NetherNetConstants.ID_DISCOVERY_MESSAGE
+                || embeddedSenderId != senderId) {
+            log.debug("Invalid embedded discovery header from {}", sender);
+            return;
+        }
+
+        int messageLength = data.getIntLE(data.readerIndex() + 8);
+
+        if (messageLength <= 0
+                || messageLength > data.readableBytes() - 12) {
+            log.debug("Invalid embedded signaling length from {}", sender);
+            return;
+        }
+
+        log.debug("Accepted wrapped discovery message from {}", sender);
+        handleMessage(data, senderId, sender);
     }
 
     private void handleMessage(ByteBuf data, long senderId, InetSocketAddress sender) {
