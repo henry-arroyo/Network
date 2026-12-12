@@ -216,7 +216,7 @@ public class NetherNetDiscovery extends SimpleChannelInboundHandler<DatagramPack
             int packetId = decrypted.readUnsignedShortLE();
             long senderId = decrypted.readLongLE();
 
-            decrypted.skipBytes(8); // Padding
+            long protocolVersion = decrypted.readLongLE();
 
             if (senderId == this.networkId) {
                 log.debug("Ignoring own discovery packet");
@@ -236,7 +236,7 @@ public class NetherNetDiscovery extends SimpleChannelInboundHandler<DatagramPack
                     handleMessage(decrypted, senderId, packet.sender());
                 }
                 case NetherNetConstants.ID_DISCOVERY_WRAPPED_MESSAGE -> {
-                    handleWrappedMessage(decrypted, senderId, packet.sender());
+                    handleWrappedMessage(decrypted, senderId, protocolVersion, packet.sender());
                 }
                 case NetherNetConstants.ID_DISCOVERY_RESPONSE -> {
                     log.trace("Handled discovery response from {}", packet.sender());
@@ -277,10 +277,11 @@ public class NetherNetDiscovery extends SimpleChannelInboundHandler<DatagramPack
      * Experimental decoder for the wrapped LAN signaling format
      * observed in Bedrock 26.70.
      *
-     * Outer metadata semantics and acknowledgment behavior
-     * have not yet been established.
+     * Experimental reliable signaling acknowledgment support
+     * based on native BDS packet validation and serialization.
      */
     private void handleWrappedMessage(ByteBuf data, long senderId,
+                                      long protocolVersion,
                                       InetSocketAddress sender) {
         // The common 18-byte header has already been consumed.
         // Observed wrapper: 24 metadata bytes, 2 length bytes,
@@ -290,7 +291,18 @@ public class NetherNetDiscovery extends SimpleChannelInboundHandler<DatagramPack
             return;
         }
 
-        data.skipBytes(24);
+        long recipientId = data.readLongLE();
+        long sessionId = data.readLongLE();
+        long sequence = data.readLongLE();
+
+        if (protocolVersion != 1
+                || senderId == 0
+                || recipientId != this.networkId
+                || sessionId == 0
+                || sequence == 0) {
+            log.debug("Invalid reliable signaling metadata from {}", sender);
+            return;
+        }
 
         int declaredLength = data.readUnsignedShortLE();
 
@@ -301,10 +313,12 @@ public class NetherNetDiscovery extends SimpleChannelInboundHandler<DatagramPack
 
         int embeddedId = data.readUnsignedShortLE();
         long embeddedSenderId = data.readLongLE();
-        data.skipBytes(8);
+        long embeddedVersion = data.readLongLE();
 
         if (embeddedId != NetherNetConstants.ID_DISCOVERY_MESSAGE
-                || embeddedSenderId != senderId) {
+                || embeddedSenderId != senderId
+                || embeddedVersion != 1
+                || data.getLongLE(data.readerIndex()) != recipientId) {
             log.debug("Invalid embedded discovery header from {}", sender);
             return;
         }
@@ -317,8 +331,31 @@ public class NetherNetDiscovery extends SimpleChannelInboundHandler<DatagramPack
             return;
         }
 
+        sendReliableAck(sender, senderId, sessionId, sequence);
+
         log.debug("Accepted wrapped discovery message from {}", sender);
         handleMessage(data, senderId, sender);
+    }
+
+    private void sendReliableAck(InetSocketAddress recipient,
+                                 long targetNetworkId,
+                                 long sessionId,
+                                 long sequence) {
+        ByteBuf buf = Unpooled.buffer(42);
+
+        buf.writeShortLE(NetherNetConstants.ID_DISCOVERY_ACK);
+        buf.writeLongLE(this.networkId);
+        buf.writeLongLE(1);
+        buf.writeLongLE(targetNetworkId);
+        buf.writeLongLE(sessionId);
+        buf.writeLongLE(sequence);
+
+        sendPacket(buf, recipient);
+
+        log.debug("Sent reliable signaling ACK to {}: session={}, sequence={}",
+                recipient,
+                Long.toUnsignedString(sessionId),
+                Long.toUnsignedString(sequence));
     }
 
     private void handleMessage(ByteBuf data, long senderId, InetSocketAddress sender) {
