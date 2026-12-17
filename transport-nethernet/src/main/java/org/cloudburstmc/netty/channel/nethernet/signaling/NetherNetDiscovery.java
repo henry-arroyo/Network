@@ -202,7 +202,9 @@ public class NetherNetDiscovery extends SimpleChannelInboundHandler<DatagramPack
         buf.writeIntLE(Math.min(dataBytes.length, MAX_DECLARED_SIGNAL_LENGTH));
         buf.writeBytes(dataBytes);
 
-        if (!reliablePeers.containsKey(targetNetworkId)) {
+        // Experimental: send oversized signals without reliable wrapping.
+        if (dataBytes.length > MAX_DECLARED_SIGNAL_LENGTH
+                || !reliablePeers.containsKey(targetNetworkId)) {
             sendPacket(buf, recipient);
             return;
         }
